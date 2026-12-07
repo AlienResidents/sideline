@@ -41,10 +41,27 @@ type Task struct {
 	// keeps for a bare pane, which is deleted when the pane goes away or when
 	// a real writer claims the pane.
 	Owner string `json:"owner,omitempty"`
+	// OwnerPID is the process that maintains the row. The daemon removes
+	// the row once that process no longer exists.
+	OwnerPID int `json:"owner_pid,omitempty"`
 }
 
 // OwnerShell marks a row the daemon created for a pane with no writer.
 const OwnerShell = "shell"
+
+// MaxPID is the largest process id a pid_t holds. A persisted value above it
+// cannot name a process and is never probed.
+const MaxPID = 1<<31 - 1
+
+// OwnerDead reports whether the row's owner process is gone according to
+// alive. A row with no owner pid, a shell row, or an out-of-range persisted
+// pid is never treated as dead.
+func (t Task) OwnerDead(alive func(int) bool) bool {
+	if t.OwnerPID <= 0 || t.Owner == OwnerShell || t.OwnerPID > MaxPID {
+		return false
+	}
+	return !alive(t.OwnerPID)
+}
 
 // Binding kinds.
 const (
@@ -81,7 +98,7 @@ type Request struct {
 	ID string `json:"id,omitempty"`
 	// Fields patches named fields on the row with ID for set when Task is nil.
 	// Recognised keys: title, status, group, note, bind_pane, bind_window,
-	// bind_external.
+	// bind_external, owner_pid.
 	Fields map[string]string `json:"fields,omitempty"`
 }
 

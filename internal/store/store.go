@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"syscall"
 	"time"
@@ -274,6 +275,14 @@ func (s *Store) patch(id string, fields map[string]string, now int64) error {
 	if id == "" {
 		return fmt.Errorf("patch needs a task id")
 	}
+	ownerPID := 0
+	if v, ok := fields["owner_pid"]; ok {
+		n, err := strconv.Atoi(v)
+		if err != nil || n <= 0 || n > model.MaxPID {
+			return fmt.Errorf("owner_pid must be in 1..%d, got %q", model.MaxPID, v)
+		}
+		ownerPID = n
+	}
 	i := s.state.Find(id)
 	if i < 0 {
 		s.state.Tasks = append(s.state.Tasks, model.Task{
@@ -306,7 +315,53 @@ func (s *Store) patch(id string, fields map[string]string, now int64) error {
 	if v, ok := fields["bind_external"]; ok {
 		t.Bind = &model.Binding{Kind: model.BindExternal, Target: v}
 	}
+	if _, ok := fields["owner_pid"]; ok {
+		t.OwnerPID = ownerPID
+	}
 	t.ActivityTS = now
 	s.state.UpdatedTS = now
 	return nil
+}
+
+// PruneDeadOwners removes rows whose owner process is gone. It reloads the
+// state under the same lock as Apply, so a row another writer just replaced
+// with a live owner is not removed from a stale snapshot, and it saves only
+// when at least one row is removed. A load error is returned unchanged: this
+// runs every tick unattended, so it must never overwrite a file it could not
+// read. It returns the removed ids.
+func (s *Store) PruneDeadOwners(alive func(int) bool) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var removed []string
+	err := withFlock(s.lock, func() error {
+		cur, err := load(s.path)
+		if err != nil {
+			return err
+		}
+		// Cache the loaded state first: a failed save must leave the
+		// unpruned rows in memory, matching the file on disk.
+		s.state = cur
+		kept := make([]model.Task, 0, len(cur.Tasks))
+		for _, t := range cur.Tasks {
+			if t.OwnerDead(alive) {
+				removed = append(removed, t.ID)
+				continue
+			}
+			kept = append(kept, t)
+		}
+		if len(removed) == 0 {
+			return nil
+		}
+		pruned := *cur
+		pruned.Tasks = kept
+		if err := save(s.path, &pruned); err != nil {
+			return err
+		}
+		s.state = &pruned
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return removed, nil
 }

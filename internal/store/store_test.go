@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/AlienResidents/sideline/internal/model"
 )
@@ -249,5 +250,187 @@ func TestLoadMissingAndEmpty(t *testing.T) {
 	}
 	if _, err := Load(filepath.Join(dir, "bad.json")); err != nil {
 		t.Fatalf("empty dir load: %v", err)
+	}
+}
+
+func TestPruneDeadOwners(t *testing.T) {
+	s := newTestStore(t)
+	for _, task := range []model.Task{
+		{ID: "dead", OwnerPID: 999},
+		{ID: "live", OwnerPID: 123},
+		{ID: "unowned"},
+		{ID: "shell", OwnerPID: 999, Owner: model.OwnerShell},
+		{ID: "huge", OwnerPID: 1 << 32},
+	} {
+		task := task
+		if _, err := s.Apply(model.Request{Op: model.OpSet, Task: &task}); err != nil {
+			t.Fatalf("seed %s: %v", task.ID, err)
+		}
+	}
+	removed, err := s.PruneDeadOwners(func(pid int) bool { return pid == 123 })
+	if err != nil {
+		t.Fatalf("prune: %v", err)
+	}
+	if len(removed) != 1 || removed[0] != "dead" {
+		t.Fatalf("removed = %v, want [dead]", removed)
+	}
+	disk, err := Load(s.Path())
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	for _, st := range []*model.State{s.State(), disk} {
+		if st.Find("dead") >= 0 {
+			t.Errorf("dead row survived")
+		}
+		for _, id := range []string{"live", "unowned", "shell", "huge"} {
+			if st.Find(id) < 0 {
+				t.Errorf("%s was removed", id)
+			}
+		}
+	}
+}
+
+func TestPruneDeadOwnersReloadsLatestState(t *testing.T) {
+	s := newTestStore(t)
+	if _, err := s.Apply(model.Request{Op: model.OpSet, Task: &model.Task{ID: "racy", OwnerPID: 999}}); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	// Replace the row on disk behind the store's back: its in-memory copy
+	// still says the owner is dead.
+	disk, err := Load(s.Path())
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	disk.Tasks[disk.Find("racy")].OwnerPID = 123
+	if err := Save(s.Path(), disk); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	removed, err := s.PruneDeadOwners(func(pid int) bool { return pid == 123 })
+	if err != nil {
+		t.Fatalf("prune: %v", err)
+	}
+	if len(removed) != 0 {
+		t.Fatalf("removed = %v, want none", removed)
+	}
+	if i := s.State().Find("racy"); i < 0 || s.State().Tasks[i].OwnerPID != 123 {
+		t.Fatalf("store kept a stale snapshot: %+v", s.State())
+	}
+}
+
+func TestPruneDeadOwnersSeesDirectWrites(t *testing.T) {
+	s := newTestStore(t)
+	disk, err := Load(s.Path())
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	disk.Tasks = append(disk.Tasks, model.Task{ID: "direct", OwnerPID: 999})
+	if err := Save(s.Path(), disk); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	removed, err := s.PruneDeadOwners(func(int) bool { return false })
+	if err != nil {
+		t.Fatalf("prune: %v", err)
+	}
+	if len(removed) != 1 || removed[0] != "direct" {
+		t.Fatalf("removed = %v, want [direct]", removed)
+	}
+	if after, err := Load(s.Path()); err != nil || after.Find("direct") >= 0 {
+		t.Fatalf("direct row survived on disk: %+v err=%v", after, err)
+	}
+}
+
+func TestPruneDeadOwnersDoesNotSaveWhenNothingRemoved(t *testing.T) {
+	s := newTestStore(t)
+	if _, err := s.Apply(model.Request{Op: model.OpSet, Task: &model.Task{ID: "live", OwnerPID: 123}}); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	past := time.Unix(1_000_000, 0)
+	if err := os.Chtimes(s.Path(), past, past); err != nil {
+		t.Fatalf("chtimes: %v", err)
+	}
+	beforeInfo, err := os.Stat(s.Path())
+	if err != nil {
+		t.Fatalf("stat: %v", err)
+	}
+	before, err := os.ReadFile(s.Path())
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if _, err := s.PruneDeadOwners(func(int) bool { return true }); err != nil {
+		t.Fatalf("prune: %v", err)
+	}
+	afterInfo, err := os.Stat(s.Path())
+	if err != nil {
+		t.Fatalf("stat: %v", err)
+	}
+	after, err := os.ReadFile(s.Path())
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if string(before) != string(after) {
+		t.Fatalf("prune rewrote the state file with nothing to remove")
+	}
+	if !afterInfo.ModTime().Equal(beforeInfo.ModTime()) || !os.SameFile(beforeInfo, afterInfo) {
+		t.Fatalf("prune replaced the state file with nothing to remove")
+	}
+}
+
+func TestPatchRejectsOwnerPIDBeforeMutating(t *testing.T) {
+	s := newTestStore(t)
+	if _, err := s.Apply(model.Request{Op: model.OpSet, ID: "new", Fields: map[string]string{"title": "x", "owner_pid": "abc"}}); err == nil {
+		t.Fatal("invalid owner_pid accepted")
+	}
+	if s.State().Find("new") >= 0 {
+		t.Fatal("row created before owner_pid validation")
+	}
+	if disk, err := Load(s.Path()); err != nil {
+		t.Fatalf("load: %v", err)
+	} else if disk.Find("new") >= 0 {
+		t.Fatal("row persisted before owner_pid validation")
+	}
+
+	if _, err := s.Apply(model.Request{Op: model.OpSet, Task: &model.Task{ID: "t1", Title: "seed", OwnerPID: 123}}); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if _, err := s.Apply(model.Request{Op: model.OpSet, ID: "t1", Fields: map[string]string{"title": "changed", "owner_pid": "0"}}); err == nil {
+		t.Fatal("invalid owner_pid accepted")
+	}
+	row := s.State().Tasks[s.State().Find("t1")]
+	if row.Title != "seed" || row.OwnerPID != 123 {
+		t.Fatalf("existing row changed before validation: %+v", row)
+	}
+	if disk, err := Load(s.Path()); err != nil {
+		t.Fatalf("load: %v", err)
+	} else if got := disk.Tasks[disk.Find("t1")]; got.Title != "seed" || got.OwnerPID != 123 {
+		t.Fatalf("persisted row changed before validation: %+v", got)
+	}
+}
+
+func TestPruneDeadOwnersReturnsLoadError(t *testing.T) {
+	s := newTestStore(t)
+	if _, err := s.Apply(model.Request{Op: model.OpSet, Task: &model.Task{ID: "cached", OwnerPID: 999}}); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	corrupt := []byte("{not json")
+	if err := os.WriteFile(s.Path(), corrupt, 0o600); err != nil {
+		t.Fatalf("corrupt: %v", err)
+	}
+	probed := 0
+	removed, err := s.PruneDeadOwners(func(int) bool { probed++; return false })
+	if err == nil {
+		t.Fatal("load error swallowed")
+	}
+	if len(removed) != 0 || probed != 0 {
+		t.Fatalf("removed = %v, probed = %d, want none and 0", removed, probed)
+	}
+	got, err := os.ReadFile(s.Path())
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if string(got) != string(corrupt) {
+		t.Fatal("prune overwrote an unreadable state file")
+	}
+	if s.State().Find("cached") < 0 {
+		t.Fatal("cached state changed on load error")
 	}
 }

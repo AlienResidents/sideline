@@ -400,8 +400,14 @@ panes on its tick, so this costs no extra process and no prompt hook.
 | `sideline list` | print the state as JSON |
 
 `set` flags: `--title`, `--status`, `--group`, `--note`, `--bind-pane`,
-`--bind-window`, `--bind-external`. Only the flags you pass are written, so a
-status ping never erases a title.
+`--bind-window`, `--bind-external`, `--owner-pid`. Only the flags you pass are
+written, so a status ping never erases a title.
+
+`--owner-pid PID` records the process that maintains the row. The PID must be
+visible in the daemon's PID namespace; on each tick the daemon removes rows
+whose owner PID no longer exists. PID reuse and unreaped (zombie) processes can
+delay or prevent cleanup. After upgrading run `sideline restart`, because an
+older running daemon silently ignores owner_pid.
 
 ### Status
 

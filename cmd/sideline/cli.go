@@ -2,7 +2,10 @@ package main
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
+
+	"github.com/AlienResidents/sideline/internal/model"
 )
 
 // parseSetArgs parses the arguments of `sideline set` after the subcommand
@@ -11,6 +14,7 @@ import (
 //
 //	sideline set <id> [--title T] [--status S] [--group G] [--note N]
 //	              [--bind-pane %1] [--bind-window sess:1] [--bind-external URL]
+//	              [--owner-pid PID]
 //
 // A missing id and a flag without a value are errors. Repeating a flag keeps
 // the last value, which is how a human reads a repeated flag.
@@ -37,6 +41,8 @@ func parseSetArgs(args []string) (string, map[string]string, error) {
 			key = "bind_window"
 		case "--bind-external":
 			key = "bind_external"
+		case "--owner-pid":
+			key = "owner_pid"
 		default:
 			return "", nil, fmt.Errorf("unknown flag %q", flag)
 		}
@@ -44,6 +50,12 @@ func parseSetArgs(args []string) (string, map[string]string, error) {
 			return "", nil, fmt.Errorf("%s requires a value", flag)
 		}
 		i++
+		if key == "owner_pid" {
+			n, err := strconv.Atoi(args[i])
+			if err != nil || n <= 0 || n > model.MaxPID {
+				return "", nil, fmt.Errorf("--owner-pid must be in 1..%d, got %q", model.MaxPID, args[i])
+			}
+		}
 		fields[key] = args[i]
 	}
 	return id, fields, nil
@@ -137,6 +149,7 @@ timestamp, so a fresh set sorts to the top under activity sorting.
 Usage:
   sideline set <id> [--title T] [--status S] [--group G] [--note N]
                  [--bind-pane %1] [--bind-window sess:1] [--bind-external URL]
+                 [--owner-pid PID]
 
 Statuses are free-form strings; the config file maps known ones to icons.
 `

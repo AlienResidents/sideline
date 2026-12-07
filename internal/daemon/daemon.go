@@ -372,6 +372,7 @@ func (d *Daemon) handle(req model.Request) model.Response {
 // dead pane must never take the daemon down.
 func (d *Daemon) reconcile() {
 	d.reload(false)
+	d.pruneOwnerRows()
 	enabled, err := IsEnabled(d.opts.enabledPath())
 	if err != nil {
 		return

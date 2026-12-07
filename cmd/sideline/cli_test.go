@@ -30,6 +30,24 @@ func TestParseSetArgsFull(t *testing.T) {
 	}
 }
 
+func TestParseSetArgsOwnerPID(t *testing.T) {
+	_, fields, err := parseSetArgs([]string{"t1", "--owner-pid", "123"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fields["owner_pid"] != "123" {
+		t.Fatalf("owner_pid = %q", fields["owner_pid"])
+	}
+}
+
+func TestParseSetArgsOwnerPIDRejectsNonPositive(t *testing.T) {
+	for _, v := range []string{"abc", "0", "-1", "", "4294967296"} {
+		if _, _, err := parseSetArgs([]string{"t1", "--owner-pid", v}); err == nil {
+			t.Errorf("--owner-pid %q must error", v)
+		}
+	}
+}
+
 func TestParseSetArgsBareID(t *testing.T) {
 	// No flags means no field changes: the row is created or touched, and
 	// its title must survive. This is the status-ping shape.

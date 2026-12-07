@@ -436,14 +436,14 @@ func (m *Model) SelectedID() string {
 // View renders the current frame.
 func (m *Model) View() string {
 	text, ids := FrameWithMap(Options{
-		Config:   m.cfg,
-		State:    m.state,
-		Panes:    m.panes,
-		Width:    m.width,
-		Height:   m.height,
-		Selected: m.selected,
-		Filter:   m.filter,
-		Layout:   m.layout,
+		Config:       m.cfg,
+		State:        m.state,
+		Panes:        m.panes,
+		Width:        m.width,
+		Height:       m.height,
+		Selected:     m.selected,
+		Filter:       m.filter,
+		Layout:       m.layout,
 		SpinnerFrame: m.spinnerFrame,
 	})
 	m.lineIDs = ids

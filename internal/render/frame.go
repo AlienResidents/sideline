@@ -16,14 +16,14 @@ import (
 // Options is everything a frame needs. It is a value, not a pointer, so a
 // caller can snapshot it per tick.
 type Options struct {
-	Config   *config.Config
-	State    *model.State
-	Panes    []tmux.Pane
-	Width    int
-	Height   int
-	Selected string // task id
-	Filter   string // case-insensitive substring over id, title, group
-	Layout   string // "" falls back to Config.Sidebar.Layout
+	Config       *config.Config
+	State        *model.State
+	Panes        []tmux.Pane
+	Width        int
+	Height       int
+	Selected     string // task id
+	Filter       string // case-insensitive substring over id, title, group
+	Layout       string // "" falls back to Config.Sidebar.Layout
 	SpinnerFrame int
 }
 
