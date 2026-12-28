@@ -380,7 +380,9 @@ panes on its tick, so this costs no extra process and no prompt hook.
   oh-my-pi extension reporting its own task. That row then keeps the pane in
   the roster.
 - `sideline clear pane-1` is undone on the next tick while the pane lives. To
-  keep a pane out of the roster, bind a row to it or turn the sidebar off.
+  keep a pane out of the roster, set the pane option `@sideline_ignore` to 1
+  (`tmux set-option -p -t <pane> @sideline_ignore 1`), bind a row to it or turn
+  the sidebar off.
 
 ## Commands
 

@@ -89,6 +89,10 @@ type Pane struct {
 	Boot string
 }
 
+// ignoreFilter leaves out panes that set @sideline_ignore to 1, such as a
+// temporary overlay, so they get no roster row.
+const ignoreFilter = "#{!=:#{@sideline_ignore},1}"
+
 // listFormat must stay in sync with parsePane.
 const listFormat = "#{session_name}\x1f#{window_index}\x1f#{window_name}\x1f#{pane_index}\x1f#{pane_id}\x1f#{pane_current_command}\x1f#{pane_start_command}\x1f#{pane_title}\x1f#{pane_current_path}\x1f#{pane_width}\x1f#{pane_height}\x1f#{pane_active}\x1f#{window_active}\x1f#{" + roleOption + "}\x1f#{start_time}"
 
@@ -120,7 +124,7 @@ func (c Client) Out(args ...string) (string, error) {
 
 // ListPanes returns every pane in every session, in tmux order.
 func (c Client) ListPanes() ([]Pane, error) {
-	out, err := c.run("list-panes", "-a", "-F", listFormat)
+	out, err := c.run("list-panes", "-a", "-f", ignoreFilter, "-F", listFormat)
 	if err != nil {
 		return nil, err
 	}

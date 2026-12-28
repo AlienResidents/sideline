@@ -108,10 +108,13 @@ func TestListPanesParsesWhatTmuxPrints(t *testing.T) {
 		"main", "2", "work", "1", "%7", "omp", "", "Build", "/tmp",
 		"120", "40", "1", "0", "renderer", "1793430000",
 	}, "\x1f")
-	fakeTmux(t, []string{line})
+	log := fakeTmux(t, []string{line})
 	panes, err := (Client{}).ListPanes()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if calls := callsFrom(t, log); !strings.Contains(calls[0], "-f #{!=:#{@sideline_ignore},1}") {
+		t.Fatalf("ignored panes are not filtered: %v", calls)
 	}
 	if len(panes) != 1 {
 		t.Fatalf("panes = %+v", panes)
